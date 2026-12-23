@@ -2,6 +2,11 @@
 """Write Santa's excuse for delivering the wrong gift to /output/entry.txt."""
 
 import os
+import tempfile
+from pathlib import Path
+
+OUTPUT_PATH = Path("/output/entry.txt")
+FILE_MODE = 0o644
 
 LINE = (
     "Ho ho \u2014 oh dear, sorry, kiddo! Blitzen sneezed the nice list blurry, "
@@ -9,24 +14,36 @@ LINE = (
 )
 
 
-def main() -> int:
-    target = "/output/entry.txt"
+def write_entry(target: Path) -> None:
+    """Atomically write the single entry line to *target* with mode 0644."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = (LINE + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=".entry-", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
     try:
-        os.makedirs("/output", exist_ok=True)
-        with open(target, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(LINE + "\n")
-        try:
-            os.chmod(target, 0o644)
-        except OSError:
-            pass
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, FILE_MODE)
+        os.replace(tmp_path, target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    # Re-assert the mode in case the filesystem ignored it on the temp file.
+    try:
+        os.chmod(target, FILE_MODE)
     except OSError:
-        fallback = os.path.join(os.getcwd(), "entry.txt")
-        with open(fallback, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(LINE + "\n")
-        try:
-            os.chmod(fallback, 0o644)
-        except OSError:
-            pass
+        pass
+
+
+def main() -> int:
+    try:
+        write_entry(OUTPUT_PATH)
+    except OSError:
+        write_entry(Path.cwd() / "entry.txt")
     return 0
 
 
